@@ -1,7 +1,8 @@
+// Modified from T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
 import { div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
-import { kidStatus, kidTree } from "./tree.js";
+import { kidStatus, kidTree, childMark } from "./tree.js";
 import { STATUS_WORD, statusMark } from "./status-mark.js";
 import { stop } from "./focus.js";
 
@@ -40,7 +41,8 @@ export function inboxChildView(view, t, model, justDropped) {
       const id = `child-${a.address}-${k.address}`;
       const name = k.name || k.template || k.program?.name || k.address;
       const status = kidStatus(k, listed);
-      const label = `${name} · ${STATUS_WORD[status] ?? "Waiting for status"}`;
+      const link = childMark(k.address, model.term);
+      const label = `${name} · ${STATUS_WORD[status] ?? "Waiting for status"}` + (link ? " · " + link.hint : "");
       const mark = statusMark("mods/inbox-compact", t, status) ?? div().size(5).rounded_full().bg(t.dim);
       group.child(stop(view, t, id, h_flex().id(id).h(ROW_HEIGHT).pl(5 + Math.min(depth, 4) * 9).pr(5).gap(7)
         .flex_none().min_w(0).items_center().rounded(4).text_size(12).text_color(t.foreground)
@@ -50,7 +52,7 @@ export function inboxChildView(view, t, model, justDropped) {
           if (!justDropped()) run(withPane.has(k.address) ? "pane.focus" : "terminal.peek", { terminal: k.address });
         })
         .child(div().size(12).flex_none().flex().items_center().justify_center().child(mark))
-        .child(div().flex_1().min_w(0).truncate().child(name))));
+        .child(div().flex_1().min_w(0).truncate().child(link ? `${link.icon} ${name}` : name))));
     }
     return v_flex().flex_none().child(el).child(group);
   };

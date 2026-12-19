@@ -17,6 +17,7 @@ import { openMenu } from "./menu.js";
 import { button, radiusOf } from "./button.js";
 import { worktreeLabel } from "./worktree.js";
 import { inboxChildView } from "./child-view.js";
+import { nearestAgentParent, childMark as relation } from "./tree.js";
 
 // The settle key: the layout's tab bar holds it; a standalone Inbox, its own command.
 const settleKey = () => keyOf("t3-tabs.settle") ? "t3-tabs.settle" : "inbox-compact.settle";
@@ -34,6 +35,24 @@ export function inboxRowView(view, t, model, actions, drag) {
   const children = inboxChildView(view, t, model, justDropped);
   const zoom = Number(settings()?.zoom) || 1;
   const title = namer({ terminals: model.all, spaces: sp });
+  const listed = new Map(model.every.map(a => [a.address, a]));
+  const parents = new Map();
+  const parentTitle = a => {
+    if (a.mod) return null;
+    if (!parents.has(a.address)) {
+      const parent = nearestAgentParent(a.address, model.term);
+      const row = parent && listed.get(parent.address);
+      parents.set(a.address, parent ? (row ? title(row) : parent.name || parent.title || parent.program?.name || parent.address) : null);
+    }
+    return parents.get(a.address);
+  };
+  const childMark = a => div().flex_none().text_size(12).text_color(t.muted).child(relation(a.address, model.term).icon);
+  const titleRow = (a, color) => h_flex().flex_1().min_w(0).gap(4).items_center()
+    .when(Boolean(parentTitle(a)), el => el.child(childMark(a)))
+    .when(Boolean(model.questions?.[a.address]), el => el.child(div().flex_none().font_bold().text_size(12).text_color(t.blocked)
+      .tooltip("Codex has unanswered questions").child(model.questions[a.address].count == null ? "?" : `? ${model.questions[a.address].count}`)))
+    .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(color).child(title(a)));
+  const accessibleTitle = a => parentTitle(a) ? `${title(a)} · ${relation(a.address, model.term).hint} · ${parentTitle(a)}` : title(a);
   const checkouts = view.worktrees.frame();
   const hover = (a) => (on, cx) => {
     if (on) { view.hovered = a.address; detailsFor(view, a.address, cx); }
@@ -81,6 +100,7 @@ export function inboxRowView(view, t, model, actions, drag) {
     return Popup.new(`details-${a.address}`, div()).absolute().top(-1).right(-1).size(1)
       .when(up && !view.napMenu && !dragging && !view.sweep?.moved, (pop) => pop.content(detailsCard(view, t, a.address, title(a), [
         a.space_name && detailsLine(t, avatar(a.space, a.space_name, 12), a.space_name),
+        parentTitle(a) && detailsLine(t, childMark(a), `${relation(a.address, model.term).hint} · ${parentTitle(a)}`),
         machine && detailsLine(t, svg("mods/inbox-compact/icons/server.svg").size(12).flex_none().text_color(t.muted), machine),
         branch && detailsLine(t, gitMark(), branch),
         pic && detailsLine(t, div().flex_none().opacity(0.6).child(pic), a.program.name),
@@ -107,7 +127,7 @@ export function inboxRowView(view, t, model, actions, drag) {
     // Settle going would pull the clock, and the menu with it, out from under the pointer.
     const over = !dragging && !view.sweep?.moved && (menu || view.hovered === a.address || within(view, [`card-${a.address}`, `unpin-${a.address}`, `settle-${a.address}`, `snooze-${a.address}`, `woke-${a.address}`]));
     // As T3's rows: what you're on or what wants you leads; the rest recede until hovered, in color only so nothing reflows.
-    const leads = on || ghost || st === "blocked" || st === "done" || woke(a);
+    const leads = on || ghost || st === "blocked" || st === "done" || woke(a) || Boolean(model.questions?.[a.address]);
     const marks = machine || pic ? h_flex().gap(4).flex_none().items_center()
       .when(Boolean(machine), (el) => el.child(div().when(!ghost, (m) => m.id(`machine-${a.address}`).accessibility_label(`On ${machine}`))
         .flex_none().child(svg("mods/inbox-compact/icons/server.svg").size(14).text_color(t.dim))))
@@ -173,8 +193,8 @@ export function inboxRowView(view, t, model, actions, drag) {
     // T3's card row, 8 in, not T3's 10, so its words and icons end where the buttons' icons above do (t3-tokens「规则」R3).
     const base = v_flex().id(`${ghost ? "ghost-" : ""}card-${a.address}`).px(8).py(8).flex_none().rounded(6)
       // A working row recedes until it's hovered or in view, as T3's.
-      .when(!ghost, (el) => el.opacity(running(a) && !woke(a) && !on && !over ? 0.7 : 1).transition("opacity", MOTION));
-    const item = (ghost ? base : row(base, a, details).role("button").accessibility_label(title(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a))
+      .when(!ghost, (el) => el.opacity(running(a) && !woke(a) && !on && !over && !model.questions?.[a.address] ? 0.7 : 1).transition("opacity", MOTION));
+    const item = (ghost ? base : row(base, a, details).role("button").accessibility_label(accessibleTitle(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a))
       .on_click(open(a)).on_size_change((size) => { view.cardH = size.height / zoom; }))
       .when(on, (el) => el.bg(t.selected))
       .when(!on && !ghost && !dragging && !view.sweep?.moved, (el) => el.when(menu, (m) => m.bg(t.hover)).hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
@@ -185,8 +205,7 @@ export function inboxRowView(view, t, model, actions, drag) {
         .child(div().flex_1().min_w(0).truncate().child(a.space_name ?? ""))
         .child(corner))
       .child(h_flex().h(20).mt(4).gap(6).items_center()
-        .child(div().flex_1().min_w(0).truncate().text_size(13)
-          .text_color(leads || over || swept(a) ? t.foreground : t.muted).child(title(a)))
+        .child(titleRow(a, leads || over || swept(a) ? t.foreground : t.muted))
         .when(!ghost && children.tree(a).length > 0, (el) => el.child(children.toggle(a)))
         // Marks go on the third line when there is one, as in T3, so the title keeps its whole line.
         .when(Boolean(marks) && !branch, (el) => el.child(marks)))
@@ -224,11 +243,11 @@ export function inboxRowView(view, t, model, actions, drag) {
       ? h_flex().gap(4).items_center().text_color(t.accent).child(svg("mods/inbox-compact/icons/alarm-clock.svg").size(12).flex_none().text_color(t.accent)).child(left(napUntil(a), now))
       : !ghost && ago(settledAt(a)[0], now);
     const base = h_flex().id(`${ghost ? "ghost-" : ""}slim-${a.address}`).h(SLIM).px(8).gap(10).flex_none().items_center().rounded(6);
-    const item = (ghost ? base : row(base, a, details).role("button").accessibility_label(title(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a)).on_click(open(a)))
+    const item = (ghost ? base : row(base, a, details).role("button").accessibility_label(accessibleTitle(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a)).on_click(open(a)))
       .when(on, (el) => el.bg(t.selected))
       .when(!on && !ghost && !dragging && !view.sweep?.moved, (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
       .child(h_flex().id(`slim-mark-${a.address}`).size(16).flex_none().items_center().justify_center().opacity(bright ? 1 : 0.4).transition("opacity", MOTION).child(ghost ? mark : tipMark(view, t, `slim-space-${a.address}`, a.space_name, mark, { delay })))
-      .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(bright ? t.foreground : t.muted).child(title(a)))
+      .child(titleRow(a, bright ? t.foreground : t.muted))
       .when(!ghost && children.tree(a).length > 0, (el) => el.child(children.toggle(a)))
       .child(ghost ? (verb ? badge(verb) : div()) : swept(a) ? badge(view.sweep.action === "unsnooze" ? "wake" : "unsettle")
         // T3's corner: the time fades out on hover as the undo arrow fades in over it.

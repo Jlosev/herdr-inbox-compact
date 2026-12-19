@@ -1,40 +1,50 @@
 # Main Title Inbox Compact
 
-The left sidebar puts Spaces above Inbox. Use Spaces to move between projects and Inbox to find the agent session that needs attention. The selected terminal stays visible beside both lists.
-
-Inbox Compact is a fork of T3 Inbox by JinJieBeWater. [T3 Inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) · [Upstream credits](CREDITS.md)
+Spaces sits above Inbox in the left sidebar. Switch projects, find the next agent that needs a reply, or open a child session while keeping the terminal in view.
 
 ![Main Title Inbox Compact with sample agent sessions](preview.png)
 
 ## What you see
 
-The sidebar starts at 268 px. A 46 px header sits above two blocks of equal weight. Spaces shows the project, relevant Git details, and an agent count. Inbox shows agent titles, their space, and status, grouped by machine. The 69 px footer holds settings and machine controls. Below 160 px the sidebar becomes a rail.
+The sidebar starts at 268 px. A 46 px header and a 32 px footer surround two equally weighted lists with a draggable divider. Spaces shows project names, agent counts and Git details for the selected project. Inbox groups cards by machine and keeps Working and Settled at the bottom.
 
-A 42 px tab bar sits above the terminal. Files and Changes open on the right and start closed. A 28 px status bar runs below the workspace. Colors follow the selected Herdr theme.
+Below 160 px the sidebar becomes a rail. Each agent keeps its space mark, program icon and status. In Settings → Look, choose letters or colors for space marks and decide whether the sidebar button collapses the sidebar to a rail or hides it.
+
+The 46 px tab bar sits above the active terminal. Split panes have 32 px headers and optional gaps of 4, 8 or 12 px. Files and Changes share a 368 px panel on the right, initially closed. A 28 px status bar spans the bottom of the workspace. Colors follow the Herdr theme.
 
 ## How it behaves
 
-- The filter beside the Spaces header's plus shows projects with at least one open agent session, including idle sessions. The list updates as sessions open or close and remembers the filter on this device.
-- Click a space to switch, right-click for its menu, or drag to reorder. The header plus opens a space. Hover a space row and click its plus to open a terminal or launch an installed agent there. Worktrees follow their main checkout when both are shown.
-- Inbox shows agents awaiting input and finished turns in the machine groups. A collapsed group shows a green dot when it contains an unseen Done card. Working and Settled have their own collapsible sections. Idle agents count in Spaces, while Inbox can keep settled agents out of its main list.
-- Search by title or project from the Inbox header. Click an agent to open it. The optional macOS shortcuts in `keys.json` bind ⌘] and ⌘[ to the next and previous visible Inbox agent.
-- Unnamed agent tabs can follow the agent's live title. Tab status marks show working, blocked, and unseen finished turns. An agent in the background can keep the spinner running while its parent is idle.
+- **Spaces.** Filter to spaces with agents, including idle sessions. Click a space to switch, right-click for its menu, or drag to reorder. The + in the header creates a space. Click + on a row to open a terminal or agent in that space. Worktrees appear under their checkout. Click a dim worktree to give it a space.
+
+- **Inbox.** Search by title or branch. Use the filter to pick a space, or Shift-click to select several. Click a card to focus its session. The optional macOS shortcuts ⌘] and ⌘[ move through visible agents in either direction.
+
+- **Status.** An exclamation mark means an agent needs input. A dot marks an unseen finished turn, a dashed circle means work is in progress, and idle cards have no status badge. Pin, snooze or settle a card to change where it appears. Expand a machine, Working or Settled to see its rows.
+
+- **Codex questions.** A question mark brings a working session into the attention list without changing its status. Click the header count to open a pending chat. A plus after the count means the total is a lower bound. A new queue or an increase in the known count can trigger a notification with the tab or space name.
+
+- **Children.** Expand a parent to see its helpers. A working child appears once under a visible parent. A child waiting for input or returning a result can have its own card. The ↳ mark means the child stops with its parent. If you see ↳?, keep the parent open until Herdr confirms the relationship. Independent children stand alone.
+
+- **Tabs.** Unnamed agent tabs follow live titles. Child tabs follow their parent in the strip, and scrolling cycles through that order. The active tab’s close button warns if closing could interrupt work. Escape cancels and Enter confirms. The supplied shortcuts leave the system close keys alone.
 
 ## Built from
 
-Install `layouts/main-title-inbox-compact.json` and the four folders in `mods/` under the matching paths in the Herdr app home. If you want the shortcuts, merge just the `layout:main-title-inbox-compact` section of `keys.json`. In Herdr, switch to the layout named `main-title-inbox-compact`.
+Copy `layouts/main-title-inbox-compact.json` and the five folders in `mods/` to matching paths under the Herdr app home. Preserve local changes when updating. Merge the optional `layout:main-title-inbox-compact` section of `keys.json` only where the keys are free. Run `herdr-app check` on each mod folder, then switch to `main-title-inbox-compact`.
 
-The root is a row. The left column contains the shipped workspace chrome, Spaces (`spaces-wt-launch`), and Inbox (`inbox-compact`). `space-new-menu` opens as a popup from a Spaces row. On the right, `tabs-title` sits over the active tab with the shipped pane header, Files and Changes, and workspace status.
-
-The mods call Herdr's spaces, agents, panes and terminals APIs. They use Git for repository and worktree metadata, and read local project files for action checks and project icons. They use `hc` to list machines and persist settle and snooze labels. The built-in agent detection supplies the programs for the new-tab menu.
+- The left column uses the built-in `sheet-side` with `part` set to `top` and `foot`. Between them, `spaces-wt-launch` opens `space-new-menu` for the chosen space, and `inbox-compact` draws the agent list.
+- The right column puts `tabs-title` above the active tab and the built-in `sheet-pane` header. The tab’s × opens `close-guard`. The panel stack contains `files` and `changes` with `bare` enabled. The footer uses `workspace-status`.
+- The mods read Herdr’s spaces, panes, agents and terminals. They use Git for checkout metadata and inspect project files for icons. They use `hc` for machine information, child lifetimes, and settle and snooze labels. Reconnect opens `hc machine login` in a local terminal. For a replaced machine, Connect removes and re-adds its saved connection.
+- [T3 Inbox by JinJieBeWater](https://github.com/JinJieBeWater/herdr-t3-inbox) provides the original Inbox. See [credits and icon licenses](CREDITS.md).
 
 ## Watch out
 
-An agent must report status to Herdr to count in Spaces. A remote machine header can stay visible with no matching spaces so its controls remain available. The layout has been tested on macOS with Herdr 0.1.18.
+The layout uses the Sheet components shipped with Herdr App 0.1.21. Install all five mods together. The tab close warning applies to the tab’s ×. Other ways of closing a pane or session can bypass it.
+
+Inbox hides cached sessions while a remote machine is unavailable. It checks Codex titles every two seconds. **Count Codex questions** in Settings → Look is off by default. When enabled, Inbox uses `hc read` on flagged sessions to inspect the current terminal screen for a queue summary. It stores the count by terminal address locally and discards the screen text. If the summary is missing, the title still signals pending input.
 
 ## Done when
 
-- The layout loads on a clean app home with the four mods and the built-in Herdr files.
-- The Spaces filter hides a shell-only space, keeps a space with an idle agent, and restores the full list when switched off.
-- Inbox shows a blocked agent and a working agent appears in Working. Selecting a card opens the corresponding tab.
-- The per-space plus targets its own space. The normal tab bar and Files and Changes still work.
+- A clean Herdr profile loads the layout with all five mods and no missing panels.
+- The Spaces filter hides a shell-only space, keeps a space with an idle agent and restores the list when switched off. Opening the worktree list leaves unrelated spaces in place.
+- An active child tab follows its parent. Working shows the pair once. Canceling the close warning keeps both sessions running.
+- A Codex session with pending input shows a question mark with counts off. With counts on, a visible queue of two questions shows `? 2`.
+- Both Inbox shortcuts follow visible rows in the full sidebar and the rail. Files and Changes open on the right.

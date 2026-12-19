@@ -1,17 +1,18 @@
 // This mod modifies T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
+import { sessionTree } from "./lifetime.js";
 // The Inbox, as T3's: the agents still asking for attention as cards, latest news first, with Working, Snoozed and Settled below.
 // Settled and snoozed live on the agent's own terminal (`settled=<ms>:<turn>`, `snoozed=<wake ms>`): every mod sees them and they end with it.
 
 import { View } from "gpui-kit";
 import { v_flex, InputState, ScrollHandle } from "gpui-base";
-import { agents, terminals, panes, spaces, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, window } from "herdr";
+import { agents, terminals, panes, spaces, machines, focused, theme, shared, setShared, setAgentOrder, props, nextCommand, settings, layout, layoutOptions, window, hc, checking, notify, playSound } from "herdr";
 import { modStatus, programOf } from "./name.js";
 import { descendants, ownStatus, stillSettled, terminalByAddress } from "./tree.js";
 import { inboxFacts } from "./facts.js";
 import { inboxWorktrees } from "./worktree.js";
 import { stopsInit, stopsEnd, focusRoot, enter } from "./focus.js";
 import { FIRST, trackInboxRows, inboxInView, inboxFields } from "./row-model.js";
-import { deviceSections, workingAgents, settledAgents } from "./devices.js";
+import { deviceSections, readyDevice, terminalMachine, workingAgents, settledAgents } from "./devices.js";
 import { DAY, initCustom, customView } from "./snooze.js";
 import { SEARCH_KEYS, inboxMatches, inboxSearchResults, pickInboxSpace } from "./filter.js";
 import { step } from "./list.js";
@@ -19,18 +20,20 @@ import { inboxActions } from "./actions.js";
 import { inboxDrag } from "./drag.js";
 import { inboxRowView } from "./row-view.js";
 import { inboxList, searchList } from "./list-view.js";
-import { sidebarParts } from "./sidebar.js";
+import { sidebarParts, isRail } from "./sidebar.js";
+import { inboxRail } from "./rail-view.js";
 import { KEY, readLocal } from "./store.js";
 import { rememberNotice, forgetNotice, undoNotice } from "./notice.js";
 import { prunePins } from "./pins.js";
 import { writeLabel } from "./labels.js";
 import { focusAgent } from "./zoom.js";
+import { pendingQuestion, pollQuestion } from "./questions.js";
 
 // A label write render keeps asking for waits this long (ms) after failing.
 const RETRY = 60000;
 
 function revealVisible({ rail, stack } = sidebarParts(layout()), active = window()?.active) {
-  return active && !rail?.hidden && !stack?.hidden && (!stack || stack.active === "inbox");
+  return active && !rail?.hidden && !stack?.hidden && stack?.active !== "lists";
 }
 
 function inboxVisible({ rail, stack } = sidebarParts(layout()), active = window()?.active) {
@@ -70,6 +73,8 @@ export default class Inbox extends View {
     this.openChildren = null;
     this.deviceShelves = readLocal("devices.shelves", {});
     this.workOpen = localStorage.getItem("working.dock.open") === "true";
+    this.questions = readLocal("codex.questions.v1", {});
+    this.questionPoll = false;
     this.settledOpen = localStorage.getItem("settled.dock.open") === "true";
     this.settledLimit = FIRST;
     // The card whose snooze menu is open, and the row its keys are on.
@@ -98,7 +103,7 @@ export default class Inbox extends View {
     this.search.on("blur", () => { this.searching = false; });
     this.inline = { query: "", at: null };
     this.inlineFocused = false;
-    this.inlineInput = InputState.new({ placeholder: "Search" });
+    this.inlineInput = InputState.new({ placeholder: "Search agents" });
     this.inlineInput.on("focus", (_e, cx) => { this.inlineFocused = true; cx.notify(); });
     this.inlineInput.on("blur", (_e, cx) => { this.inlineFocused = false; cx.notify(); });
     this.inlineInput.on("change", (_e, cx) => this.changeInline(cx));
@@ -106,6 +111,8 @@ export default class Inbox extends View {
     cx.bind_keys(SEARCH_KEYS);
     // Takes the keyboard while a row is lifted, so Esc can put it back.
     this.keys = cx.focus_handle();
+    if (checking()) return;
+    cx.timer.every(2000, (cx) => this.pollQuestions(cx));
     // A Working time is drawn again once it reads differently (`clockAt`, list-view.js).
     // Render says when again each time, so a list hidden meanwhile draws nothing.
     cx.timer.every(1000, (cx) => {
@@ -130,15 +137,48 @@ export default class Inbox extends View {
         else if (command === "settle") this.settleKey(cx);
         else if (command.startsWith("custom-snooze:")) this.customSnooze(command.slice("custom-snooze:".length), cx);
         else if (command === "undo") await this.undo(cx);
-        // pane.go onto this list (mod.json's "focusable"): the keyboard starts at Search.
         else if (command === "focus") {
-          const previous = /** @type {any} */ (this).fs.last;
-          enter(this, cx, "inbox-search");
-          if (this.inline.query || !previous || previous === "inbox-search") this.inlineInput.focus();
+          const narrow = isRail(sidebarParts(layout()));
+          const previous = this.fs.last;
+          enter(this, cx, narrow ? "inbox-scope" : "inbox-search");
+          if (!narrow && (this.inline.query || !previous || previous === "inbox-search")) this.inlineInput.focus();
         }
         cx.notify();
       }
     });
+  }
+
+  // The title works in background tabs. Screen access for exact counts is opt-in.
+  async pollQuestions(cx) {
+    if (this.questionPoll) return;
+    this.questionPoll = true;
+    try {
+      const all = terminals(), byAddress = new Map(all.map(k => [k.address, k]));
+      const old = readLocal("codex.questions.v1", {});
+      const ready = readyDevice(machines());
+      const counts = layoutOptions().codex_question_counts === true;
+      const flagged = agents().filter(a => {
+        const k = byAddress.get(a.address);
+        return ready(terminalMachine(a.address)) && pendingQuestion({ ...a, title: k?.title ?? a.title }) &&
+          (a.status === "working" || Boolean(old[a.address]));
+      });
+      const entries = await Promise.all(flagged.map(async a => {
+        const state = await pollQuestion(a, old[a.address], counts, hc);
+        if (state.alert) {
+          if (settings()?.sounds?.enabled !== false) playSound("blocked");
+          notify({ title: "Codex has a question", body: a.tab_name || a.space_name || a.address,
+            level: "warning", timeout: 12000,
+            action: { name: "agent.focus", args: { terminal: a.address } } });
+        }
+        return [a.address, { count: state.count }];
+      }));
+      const next = Object.fromEntries(entries);
+      if (JSON.stringify(next) !== JSON.stringify(this.questions)) {
+        this.questions = next;
+        localStorage.setItem("codex.questions.v1", JSON.stringify(next));
+        cx.notify();
+      }
+    } finally { this.questionPoll = false; }
   }
 
   matches(cx) { return inboxMatches(this, this.compute(cx)); }
@@ -294,12 +334,15 @@ export default class Inbox extends View {
 
   compute(cx, publish = true, parts = sidebarParts(layout())) {
     const now = Date.now();
-    const runs = agents(), all = terminals(), ps = panes(), sp = spaces(), f = focused();
+    const ready = readyDevice(machines());
+    const reachable = ({ address }) => ready(terminalMachine(address));
+    const snapshot = sessionTree(this, terminals(), cx, hc), all = snapshot.filter(reachable), runs = agents().filter(reachable);
+    const ps = panes(), sp = spaces(), f = focused();
     // `pane:<id>` is a mod card's address, in t3-inbox.rows too. Docked alone, keep the original one-card-per-agentless-tab rule.
     // Home's mod is no one's work, whatever it reports (docs/adr/0005).
     const homeSpace = shared(KEY.home), withHome = props()?.home, modPanes = new Map();
     for (const p of ps) if (p.mod) { const xs = modPanes.get(p.tab); if (xs) xs.push(p); else modPanes.set(p.tab, [p]); }
-    const every = [...runs, ...sp.filter((s) => s.id !== homeSpace).flatMap((s) => s.tabs.flatMap((c) => {
+    const every = [...runs, ...sp.filter((s) => s.id !== homeSpace && ready(s.machine)).flatMap((s) => s.tabs.flatMap((c) => {
       const cards = (modPanes.get(c.id) ?? []).filter((x) => programOf(x)?.inbox);
       return (withHome ? cards : runs.some(a => a.tab === c.id) ? [] : cards.slice(0, 1)).map(p => ({ ...p,
         address: `pane:${p.pane}`, status: modStatus(p) ?? "idle", focused: p.pane === f?.pane,
@@ -309,7 +352,7 @@ export default class Inbox extends View {
     // As T3's route reveal: an agent brought into view from elsewhere (a key, the picker, its pane) that the space
     // filter hides widens the filter to every space, kept. Not on the first draw, and a filter you pick isn't undone.
     // Only while the Inbox is the mode (or docked alone): moving about in Lists isn't bringing a card into view.
-    const sidebar = parts, { stack } = sidebar, inboxMode = !stack || stack.active === "inbox", active = window()?.active;
+    const sidebar = parts, { stack } = sidebar, inboxMode = stack?.active !== "lists", active = window()?.active;
     const routeChanged = this.inView !== undefined && inView !== this.inView;
     const searching = Boolean(this.inline.query), visible = revealVisible(sidebar, active);
     // As in T3, a route reached while search replaces the list waits until the normal rows return.
@@ -331,8 +374,9 @@ export default class Inbox extends View {
     const returned = new Set(all.filter((k) => unsettled[k.address] !== undefined && unsettled[k.address] !== this.unsettledBefore[k.address]
       && !k.labels?.settled && this.pending.settled[k.address] === undefined).map((k) => k.address));
     for (const addr of returned) this.unsettledBefore[addr] = unsettled[addr];
+    const recorded = terminalByAddress(snapshot);
     for (const [key, of] of Object.entries(this.pending)) {
-      for (const [k, v] of Object.entries(of)) if (!term.has(k) || (!this.writing[`${key} ${k}`]?.unsure && (term.get(k).labels?.[key] ?? "") === v)) delete of[k];
+      for (const [k, v] of Object.entries(of)) if (!recorded.has(k) || (!this.writing[`${key} ${k}`]?.unsure && (recorded.get(k).labels?.[key] ?? "") === v)) delete of[k];
     }
     const facts = inboxFacts(term, ps, sp);
     const fields = inboxFields({ every, all, term, pending: this.pending, changed: this.changed, now, inView });
@@ -358,22 +402,22 @@ export default class Inbox extends View {
     }
     const tabs = new Map(sp.flatMap((s) => s.tabs.map((c) => [c.id, c])));
     this.track(every.map((a) => ({
-      address: a.address, s: state(a) === "blocked" ? "blocked" : running(a) ? "working"
-        : state(a) === "done" && kids.get(a.address).includes("working") ? "done" : "idle",
+      address: a.address, s: state(a) === "blocked" ? "blocked" : running(a) ? "working" : "idle",
       turn: term.get(a.address)?.turn ?? 0, excluded: pins.includes(a.address) || Boolean(settledAt(a)) || hidden(a), returned: returned.has(a.address),
       // A mod pane first seen is one just opened.
       first: /** @type {any} */ (a).mod ? now : 0,
       // Its own word's change: with a sub-agent speaking for it, the tab's time needn't be about that.
       // shortcut: a tab's time is its latest agent's, so two agents changing in one hidden tab both read the later; fine until agents() gives each its own.
-      changed: state(a) === ownStatus(a.status, a.address, all) ? tabs.get(a.tab)?.changed_at : null,
-    })), all, now, cx);
+      changed: state(a) === a.status ? tabs.get(a.tab)?.changed_at : null,
+    })), snapshot, now, cx);
+    const questions = Object.fromEntries(every.filter(a => this.questions?.[a.address]).map(a => [a.address, this.questions[a.address]]));
     const groups = deviceSections(every.map((a) => ({ a, address: a.address, settledAt: settledAt(a), hidden: hidden(a),
-      working: working(a), viewing: viewing(a), since: since(a), begun: begun(a), napUntil: napUntil(a), blocked: state(a) === "blocked" })),
+      working: working(a), viewing: viewing(a), since: since(a), begun: begun(a), napUntil: napUntil(a), blocked: state(a) === "blocked", question: Boolean(questions[a.address]) })),
       sp, { scope, pins, folded: this.foldedDevices, shelves: this.deviceShelves });
     const visibleGroups = groups.filter(g => g.list.length && !g.collapsed);
     const groupByAddress = new Map(groups.flatMap(g => g.list.map(a => [a.address, g])));
     const orderedGroups = [...visibleGroups, ...groups.filter(g => g.collapsed)];
-    const work = workingAgents(groups, begun);
+    const work = workingAgents(groups, begun, all, running);
     const busyRows = this.workOpen ? work : [];
     const settled = settledAgents(groups, settledAt);
     const settledRows = this.settledOpen ? settled.slice(0, this.settledLimit) : [];
@@ -396,7 +440,7 @@ export default class Inbox extends View {
     }
     if (publish) this.publishRows(inboxMode, cards, [...visibleGroups.flatMap(g => g.napRows), ...settledRows], inView, ordered);
     return { now, all, ps, sp, f, every, inView, inboxMode, scope, term, pins, wake, facts, ...fields,
-      groups, visibleGroups, groupByAddress, ordered, cards, pinned, out, work, busyRows, settled, settledRows };
+      groups, visibleGroups, groupByAddress, ordered, cards, pinned, out, work, busyRows, settled, settledRows, questions };
   }
 
   // `cards` lead the rows, and say how many: the tab bar's Settle goes on to the next of them (t3.settings).
@@ -418,12 +462,18 @@ export default class Inbox extends View {
     const model = this.compute(cx, false), { cards, visibleGroups, settledRows, inView, inboxMode, ordered } = model;
     const rest = [...visibleGroups.flatMap(g => g.napRows), ...settledRows];
     const tree = v_flex().id("t3-inbox-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
-      .border_t(1).border_color(t.border)
       .on_size_change((size, cx) => {
         this.width = size.width / zoom;
         const height = size.height / zoom;
         if (this.height !== height) { this.height = height; cx.notify(); }
       });
+    if (isRail(sidebarParts(layout()))) {
+      this.worktrees.frame().flush(cx);
+      this.publishRows(inboxMode, cards, rest, inView, ordered);
+      const { top, list, addresses } = inboxRail(this, t, model, inboxActions(this, model));
+      this.visibleAddresses = addresses;
+      return focusRoot(this, tree.child(top).child(list));
+    }
     let drawn = new Set();
     const { query } = this.inline;
     if (query) {

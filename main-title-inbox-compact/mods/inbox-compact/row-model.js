@@ -46,8 +46,8 @@ export function trackInboxRows(previous, list, all, now) {
     if (grace) waits.push(GRACE - (now - when));
     changes[address] = !was ? { s, at: first ?? 0, turn } // First sight says nothing about when it changed.
       : s === "working" ? { s, at: was.start ?? when, turn }
-      // A pause for the person, stuck or replying while its sub-agents work: the run keeps its start.
-      : s === "blocked" || s === "done" ? { s, at: when, turn, start: was.s === "working" ? was.at : was.start }
+      // A pause for the person keeps the run's start.
+      : s === "blocked" ? { s, at: when, turn, start: was.s === "working" ? was.at : was.start }
       : grace ? { s, at: when, turn, start: was.at } // Stopped: the grace begins.
       : was.start != null && was.s === "idle" ? { ...was, turn } // The turn's end arriving within it.
       : { s, at: when, turn };
@@ -113,7 +113,7 @@ export function inboxFields({ every, all, term, pending, changed, now, inView })
   const begun = (a) => (lingering(a) ? mark(a).start || term.get(a.address)?.status_ms || 0 : since(a));
   // Working since: seen set going; before that, its own report, or for a parent waiting on sub-agents the
   // longest-working one's.
-  const started = (a) => mark(a)?.at || (a.status === "working" ? term.get(a.address)?.status_ms
+  const started = (a) => mark(a)?.at || (ownStatus(a.status, a.address, all) === "working" ? term.get(a.address)?.status_ms
     : Math.min(Infinity, ...descendants(all, a.address).filter((k) => kidStatus(k, listed) === "working").map((k) => k.status_ms).filter(Boolean)));
 
   return { viewing, settledAt, kids, busy, state, running, napUntil, hidden, woke, since, working, begun, started };
@@ -122,7 +122,10 @@ export function inboxFields({ every, all, term, pending, changed, now, inView })
 // Plain row facts in; ordered sections, visible pages and the next wake out. No storage, commands or timers.
 /** @returns {any} */
 export function inboxSections(every, { scope, pins, napOpen }) {
-  const list = scope.length ? every.filter((x) => scope.includes(x.a.space)) : every;
+  // A nonblocking question belongs in the attention list, not Working or Snoozed.
+  // The agent's actual state and controls are untouched.
+  const rows = every.map(x => x.question ? { ...x, working: false, hidden: false, settledAt: null, blocked: true } : x);
+  const list = scope.length ? rows.filter((x) => scope.includes(x.a.space)) : rows;
   const inWorking = (x) => x.working && !x.settledAt && !x.hidden;
   const pinned = pins.map((p) => list.find((x) => x.address === p)).filter((x) => x && !x.hidden && !inWorking(x));
   const rest = list.filter((x) => !pins.includes(x.address));

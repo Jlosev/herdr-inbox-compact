@@ -1,3 +1,4 @@
+// Modified from T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
 export function sidebarParts(root) {
   let rail = root?.id === "sidebar" ? root : undefined;
   let stack = root?.id === "sidebar-lists" ? root : undefined;
@@ -17,3 +18,6 @@ export function toggleLeft(w, root, zoom = 1) {
   const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && root?.traffic_lights;
   return lights ? (root.traffic_lights[0] + 66) / zoom - 4 : 8;
 }
+
+// Match the native Sheet layout's rail breakpoint.
+export const isRail = ({ rail }) => (rail?.size?.px ?? Infinity) < 160;

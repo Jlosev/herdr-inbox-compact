@@ -1,22 +1,20 @@
 // Modified from T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, Popover, Input } from "gpui-base";
-import { shared, props } from "herdr";
+import { shared, props, run } from "herdr";
 import { projectMark } from "./project.js";
-import { glow, tip } from "./tip.js";
+import { glow } from "./tip.js";
+import { button, radiusOf } from "./button.js";
 import { stop } from "./focus.js";
 import { step, scrollList } from "./list.js";
 import { FIRST } from "./row-model.js";
 import { KEY } from "./store.js";
 import { openMenu } from "./menu.js";
-import { button, radiusOf } from "./button.js";
 import { namer } from "./name.js";
 
 // The space filter's rows, flush as T3's, and how many show before the list scrolls: the whole rows T3's 23rem holds.
 const SCOPE_ROW = 32, SCOPE_SHOWN = 9;
-const INBOX_SEARCH_HEIGHT = 32;
-const INBOX_TOP_GAP = 5;
-export const INBOX_TOP_HEIGHT = INBOX_SEARCH_HEIGHT + INBOX_TOP_GAP;
+export const INBOX_TOP_HEIGHT = 31;
 export const SEARCH_KEYS = ["up", "down", "escape"].map((keystroke) => ({
   keystroke, action: `t3_inbox_search_${keystroke}`, context: "InboxSearch > Input",
 }));
@@ -73,7 +71,7 @@ export function pickInboxSpace(view, s, shift, cx) {
   cx.notify();
 }
 
-export function inboxTop(view, t, model) {
+export function inboxTop(view, t, model, narrow = false) {
   const { sp, ps, scope } = model;
   // A space's mark, as t3-spaces draws it.
   const avatar = (id, name, size) => projectMark("mods/inbox-compact", sp.find((s) => s.id === id) ?? { name: name ?? "" }, size, t, ps);
@@ -108,14 +106,11 @@ export function inboxTop(view, t, model) {
       }
       cx.notify();
     })
-    .trigger(stop(view, t, "inbox-scope", button(t, "inbox-scope", { size: "sm", hot: view.hot === "inbox-scope", on: view.scopeOpen,
-      label: scoped.length ? `Filter by space: ${scoped.map((s) => s.name).join(", ")}` : "Filter by space",
-      icon: scoped.length ? undefined : "mods/inbox-compact/icons/list-filter.svg" }).on_hover(glow(view, "inbox-scope"))
-      .when(scoped.length > 0, el => el.child(scoped.length > 1
-        // T3's second mark overlaps by 4 with a 2px ring of the sidebar's color.
-        ? h_flex().children(scoped.slice(0, 2).map((s, i) => i === 0 ? avatar(s.id, s.name, 14)
-          : h_flex().flex_none().ml(-6).rounded(6).border(2).border_color(t.chrome).child(avatar(s.id, s.name, 14))))
-        : avatar(scoped[0].id, scoped[0].name, 16))), radiusOf("sm")))
+    .trigger(stop(view, t, "inbox-scope", h_flex().id("inbox-scope-button").size(26).flex_none().items_center().justify_center().rounded(6)
+      .role("button").accessibility_label(scoped.length ? `Filter by space: ${scoped.map(s => s.name).join(", ")}` : "Filter by space")
+      .cursor_pointer().text_color(t.dim).when(scoped.length > 0 || view.scopeOpen, el => el.bg(t.selected).text_color(t.accent))
+      .hover(el => el.bg(t.hover)).tooltip("Filter by space")
+      .child(svg("mods/inbox-compact/icons/list-filter.svg").size(14)), 6))
     .content(v_flex().id("inbox-scope-panel").w(288).mt(4).p(4).rounded(8)
       .bg(t.popover).border_1().border_color(t.border).shadow_lg().text_size(14)
       .on_key_down((e, cx) => {
@@ -133,8 +128,8 @@ export function inboxTop(view, t, model) {
         .when(found.length > 0, (el) => el.child(scrollList(view, "inbox-scope-list", { count: found.length, row: SCOPE_ROW, at: view.scopeAt, height: Math.min(found.length, SCOPE_SHOWN) * SCOPE_ROW,
           draw: (i) => choice(found[i], i), wheeled: (keep) => { view.scopeAt = keep; } })))
         .when(found.length === 0, (el) => el.child(div().p(8).text_center().line_height("20px").text_color(t.dim).child("No matching spaces.")))));
-  const search = stop(view, t, "inbox-search", h_flex().id("inbox-search-field").flex_1().min_w(0).h(INBOX_SEARCH_HEIGHT).px(8).gap(8)
-    .items_center().rounded(6).text_size(14).font_normal().hover((s) => s.bg(t.hover))
+  const search = !narrow && stop(view, t, "inbox-search", h_flex().id("inbox-search-field").flex_1().min_w(0).h(26).px(8).gap(8)
+    .items_center().rounded(6).text_size(13).font_normal().hover((s) => s.bg(t.hover))
     .when(view.inlineFocused, (el) => el.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => { view.inlineInput.focus(); cx.stop_propagation(); })
     .when(Boolean(view.inline.query), (el) => el.key_context("InboxSearch")
@@ -142,13 +137,22 @@ export function inboxTop(view, t, model) {
       .on_action(SEARCH_KEYS[1].action, (_e, cx) => view.inlineStep("down", cx))
       .on_action(SEARCH_KEYS[2].action, (_e, cx) => view.clearInline(cx, true)))
     .child(svg("mods/inbox-compact/icons/search.svg").size(16).flex_none().text_color(t.dim))
-    .child(Input.new(view.inlineInput).id("inbox-search-input").flex_1().min_w(0).h_full().text_size(14)
+    .child(Input.new(view.inlineInput).id("inbox-search-input").flex_1().min_w(0).h_full().text_size(13)
       .text_color(t.foreground).accessibility_label("Search Inbox"))
     .when(Boolean(view.inline.query), (el) => el.child(stop(view, t, "inbox-search-clear", button(t, "inbox-search-clear", { size: "micro", icon: "mods/inbox-compact/icons/x.svg", label: "Clear search",
       hot: view.hot === "inbox-search-clear" }).mr(-4).on_hover(glow(view, "inbox-search-clear"))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => view.clearInline(cx, true)), radiusOf("micro")))),
     6, { enter: () => view.inlineInput.focus() });
-  return h_flex().id("inbox-top").h(INBOX_TOP_HEIGHT).pt(INBOX_TOP_GAP).px(8).gap(4).flex_none().items_center()
-    .child(search)
-    .child(tip(view, t, "inbox-scope", "Filter by space", filter, { off: view.scopeOpen, hint: "Shift+click to pick several", below: true }));
+  const pending = Object.entries(model.questions ?? {});
+  const count = pending.reduce((sum, [, q]) => sum + (q.count ?? 1), 0);
+  const exact = pending.every(([, q]) => q.count != null);
+  return h_flex().id("inbox-top").h(INBOX_TOP_HEIGHT).flex_none().items_center().justify_between().text_size(11.5).text_color(t.dim)
+    .when(!narrow, el => el.pl(8).pr(10).gap(4).child(search))
+    .when(narrow, el => el.justify_center())
+    .when(pending.length > 0, el => el.child(h_flex().id("inbox-questions").flex_none().gap(3).items_center().cursor_pointer()
+      .font_bold().text_color(t.blocked).role("button").tooltip("Open a Codex chat with unanswered questions")
+      .accessibility_label(`${count}${exact ? "" : "+"} unanswered questions`)
+      .on_click(() => run("agent.focus", { terminal: pending[0][0] }))
+      .child(narrow ? "?" : `? ${count}${exact ? "" : "+"}`)))
+    .child(filter);
 }

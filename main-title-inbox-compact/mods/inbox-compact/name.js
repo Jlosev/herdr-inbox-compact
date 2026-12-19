@@ -1,8 +1,11 @@
+// Modified from T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
 // What a terminal is on, one rule for Inbox cards, the agents list, tabs and pane headers:
 // its Pi session while Pi runs; for a lone top-level agent, a named tab before a telling title; when top-level agents share a tab,
 // each telling title before the named tab; else the program. Sub-agents never inherit a tab's name.
 // A terminal with no title of its own reports its address (t9) as one: that tells nothing.
 import { terminals, spaces, shared, agents } from "herdr";
+import { nearestAgentParent } from "./tree.js";
+import { stripQuestionTitle } from "./questions.js";
 
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim();
 // Agents' own title marks, by program (the key their status report names): Pi's "π - <session> - <folder>",
@@ -21,16 +24,7 @@ export const modStatus = (x) => shared(`${x.mod}.status`)?.[x.tab] ?? null;
 
 // Whether `address` has a live agent ancestor (through any live intermediate shells), using a `Map<address, terminal>`.
 export function isSubAgent(address, byAddress) {
-  const visited = new Set([address]);
-  let parent = byAddress.get(address)?.parent;
-  while (parent && !visited.has(parent)) {
-    const k = byAddress.get(parent);
-    if (k?.state !== "live") return false;
-    if (k.status != null || Boolean(k.program?.agent)) return true;
-    visited.add(parent);
-    parent = k.parent;
-  }
-  return false;
+  return Boolean(nearestAgentParent(address, byAddress));
 }
 
 // Snapshot once per render; the returned function takes an agent or a pane (status set = an agent). `held`: the lists the
@@ -53,7 +47,7 @@ export function namer({ terminals: all = terminals(), spaces: sp = spaces(), age
     // An agent's session and title outlive it: another program started in the same terminal without setting a title
     // would otherwise read as the previous agent's session.
     const left = Object.entries(MARK).some(([k, m]) => k !== x.program?.key && m.test(clean(x.title)));
-    const live = left ? "" : own ? own(clean(x.title), folder) : clean(x.title);
+    const live = left ? "" : own ? own(clean(x.title), folder) : clean(x.program?.key === "codex" ? stripQuestionTitle(x.title) : x.title);
     const telling = live && live !== x.program?.name && live.toLowerCase() !== x.program?.key
       && !/^[~/]|^[A-Za-z]:\\/.test(live) && !live.includes("@") && live !== address
       && live !== folder && live !== (x.space_name ?? tab?.space);
