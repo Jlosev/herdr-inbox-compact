@@ -1,8 +1,8 @@
-# Main Title Inbox Compact
+# Inbox Compact for Herdr
 
-Spaces sits above Inbox in the left sidebar. Switch projects, find the next agent that needs a reply, or open a child session while keeping the terminal in view.
+Track parallel Codex sessions in a searchable sidebar below Spaces. Pending questions appear above completed results. Expand a parent to open its child agents, then click the parent tab to return. The active terminal stays in view as you work through the queue.
 
-![Main Title Inbox Compact with sample agent sessions](preview.png)
+![Inbox Compact showing Codex questions, agent status and a parent with one child](preview.png)
 
 ## What you see
 
@@ -28,7 +28,7 @@ The 46 px tab bar sits above the active terminal. Split panes have 32 px headers
 
 ## Moving through the queue
 
-Questions appear above completed results. After you close or settle a result, Inbox follows its visible neighbors. If you close a question, Inbox looks for another question, then a completed result, then the newest working agent. Closing a background tab leaves focus alone.
+After you close or settle a result, Inbox follows its visible neighbors. If you close a question, Inbox looks for another question, then a completed result, then the newest working agent. Closing a background tab leaves focus alone.
 
 When Working is collapsed, you can still see the selected worker. After sending work, use the previous shortcut to jump back to the last ready card.
 
