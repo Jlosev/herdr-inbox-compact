@@ -1,6 +1,6 @@
 # Inbox Compact for Herdr
 
-Track parallel Codex sessions in a searchable sidebar below Spaces. Pending questions appear above completed results. Expand a parent to open its child agents, then click the parent tab to return. The active terminal stays in view as you work through the queue.
+Track multiple AI coding agents across projects and machines in a searchable sidebar below Spaces. See which sessions need input, which are working and which have finished. Expand a parent to open its child agents, then click the parent tab to return. The active terminal stays in view as you work through the queue.
 
 ![Inbox Compact showing Codex questions, agent status and a parent with one child](preview.png)
 
