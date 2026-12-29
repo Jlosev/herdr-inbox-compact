@@ -22,9 +22,15 @@ The 46 px tab bar sits above the active terminal. Split panes have 32 px headers
 
 - **Codex questions.** A question mark brings a working session into the attention list without changing its status. Click the header count to open a pending chat. A plus after the count means the total is a lower bound. A new queue or an increase in the known count can trigger a notification with the tab or space name.
 
-- **Children.** Expand a parent to see its helpers. A working child appears once under a visible parent. A child waiting for input or returning a result can have its own card. The ↳ mark means the child stops with its parent. If you see ↳?, keep the parent open until Herdr confirms the relationship. Independent children stand alone.
+- **Children.** Expand a parent to see its helpers. A working child appears once under a visible parent. An attached child that finishes stays under its parent. Questions and requests for input still get their own cards. The ↳ mark means the child stops with its parent. If you see ↳?, keep the parent open until Herdr confirms the relationship. Independent children stand alone.
 
-- **Tabs.** Unnamed agent tabs follow live titles. Child tabs follow their parent in the strip, and scrolling cycles through that order. The active tab’s close button warns if closing could interrupt work. Escape cancels and Enter confirms. The supplied shortcuts leave the system close keys alone.
+- **Tabs.** Unnamed agent tabs follow live titles. The tab bar groups attached children under their parent. When a child is active, click the parent tab marked ↳ to return. The close button stays hidden until you return. Split tabs and tabs with uncertain parent links remain visible. The active tab’s close button warns if closing could interrupt work. Escape cancels and Enter confirms. The supplied shortcuts leave the system close keys alone.
+
+## Moving through the queue
+
+Questions appear above completed results. After you close or settle a result, Inbox follows its visible neighbors. If you close a question, Inbox looks for another question, then a completed result, then the newest working agent. Closing a background tab leaves focus alone.
+
+When Working is collapsed, you can still see the selected worker. After sending work, use the previous shortcut to jump back to the last ready card.
 
 ## Built from
 

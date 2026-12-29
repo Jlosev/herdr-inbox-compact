@@ -1,4 +1,5 @@
 // Modified from T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
+import { nextCard, readyNeighbors } from "./queue.js";
 import { focused, run, shared, props, notify, openOverlay } from "herdr";
 import { focusAgent, focusPane } from "./zoom.js";
 import { detailsFor } from "./details.js";
@@ -32,13 +33,19 @@ export function inboxActions(view, model) {
   const go = (a) => a.mod ? focusPane(a.pane) : focusAgent(a.address);
   // Putting away the agent in view moves on to the next card down the list, from the top past the end, as T3 does;
   // one in the background moves nothing.
-  const moveOn = (xs) => {
+  const moveOn = (xs, settling = false) => {
     const cards = [...pinned, ...out, ...busyRows], i = cards.findIndex(viewing);
     if (i < 0 || !xs.includes(cards[i])) return false;
     // With a Home in the layout, that's where it lands: what to look at next stays the person's to say; unless they chose
     // the next card (t3.settings), and Home once none is left. Review goes back the tab bar's way (docs/adr/0007).
     const home = props()?.home;
     if (home && cards[i].mod) return false;
+    if (settling && !home && !cards[i].mod) {
+      const neighbors = readyNeighbors(model, cards[i].address);
+      const next = nextCard(model, neighbors, a => !xs.includes(a));
+      if (next) go(next);
+      return Boolean(next);
+    }
     const next = home && t3Settings().afterAway !== "next" ? null : [...cards.slice(i + 1), ...cards.slice(0, i)].find((a) => !xs.includes(a));
     if (next) go(next);
     else if (home) run(home);
@@ -78,7 +85,7 @@ export function inboxActions(view, model) {
         if (naps.get(a)) wake(a, cx);
       }
     }
-    const moved = moveOn(xs);
+    const moved = moveOn(xs, true);
     for (const a of panes) run(props()?.home ? `t3-tabs.close-pane:${a.pane}` : "pane.close", props()?.home ? undefined : { pane: a.pane });
     return moved;
   };

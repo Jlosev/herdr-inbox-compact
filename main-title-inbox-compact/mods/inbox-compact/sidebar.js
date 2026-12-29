@@ -21,3 +21,8 @@ export function toggleLeft(w, root, zoom = 1) {
 
 // Match the native Sheet layout's rail breakpoint.
 export const isRail = ({ rail }) => (rail?.size?.px ?? Infinity) < 160;
+
+// Compact places Spaces and Inbox together in a column. Only a stack selects a page.
+export function inboxSelected(stack) {
+  return !stack || stack.type === "column" || stack.active === "inbox";
+}

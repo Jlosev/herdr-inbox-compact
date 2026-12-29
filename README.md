@@ -1,6 +1,6 @@
 # Main Title Inbox Compact
 
-A Herdr layout that puts Spaces and a searchable agent Inbox beside your terminal. Child tabs sit next to their parent. The Inbox shows who needs a reply, which agents are working and which conversations you’ve put away.
+A Herdr layout that puts Spaces and a searchable agent Inbox beside your terminal. Open child sessions from Inbox. The tab bar highlights their parent so you can jump back with one click. The Inbox shows who needs a reply, which agents are working and which conversations you’ve put away.
 
 Inbox Compact is a fork of T3 Inbox by JinJieBeWater, the Inbox sidebar from Herdr T3. The Spaces and Tabs panels build on Herdr App's bundled mods. [T3 Inbox](https://github.com/JinJieBeWater/herdr-t3-inbox) · [Herdr T3](https://github.com/JinJieBeWater/herdr-t3) · [Herdr App](https://github.com/herdrdev/herdr-app)
 
@@ -8,7 +8,7 @@ Inbox Compact is a fork of T3 Inbox by JinJieBeWater, the Inbox sidebar from Her
 
 ## Install or update
 
-Tested on macOS with Herdr App 0.1.21 and herdr-core 0.1.23. The layout uses Herdr’s built-in Sheet components. If you have an older copy, update the layout and all five mods together. The tab bar now uses `close-guard` to warn before closing a tab with active agents.
+Tested on macOS with Herdr App 0.1.21 and herdr-core 0.1.23. The layout uses Herdr’s built-in Sheet components. If you have an older copy, update the layout and all five mods together. After you close an agent tab or settle a result, Inbox moves focus to the next conversation in the queue.
 
 Give your Herdr agent this prompt.
 

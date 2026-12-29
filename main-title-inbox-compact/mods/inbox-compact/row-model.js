@@ -21,36 +21,36 @@ const byRecent = (x, y) => y.since - x.since || byAddress(x, y);
 // The cards: one waiting on the person first, however long it has waited; the rest by when each came back.
 export const byCard = (x, y) => Number(y.blocked) - Number(x.blocked) || byRecent(x, y);
 
-// Takes each agent's state as working, blocked or idle (done counts as idle: looking at it isn't news).
-// A run's place in Working is when it started, as T3's: a pause for the person, or a stop that goes on within the grace, is the
-// same run; pinned and settled ones skip the grace. A turn ended while we weren't watching is news too. Hidden, it goes by
-// `changed`; a time no later than the last we saw is about something else, so then it's now.
+// Track entry into the displayed status. Reading a finished turn leaves its time alone.
+// A pending Codex question moves a row into attention even while the agent keeps working.
+// "changed" is the agent's own status timestamp, so it can also reveal a missed transition.
 export function trackInboxRows(previous, list, all, now) {
   const changes = { ...previous }, waits = [];
   let dirty = false;
-  for (const { address, s, turn, excluded, first, changed, returned } of list) {
-    if (returned) {
-      changes[address] = { s, at: now, turn, start: null };
-      dirty = true;
-      continue;
+  for (const { address, s: status, question, turn, excluded, first, changed, returned } of list) {
+    const s = question ? "blocked" : status;
+    const was = changes[address];
+    const fresh = !question && changed > (was?.at ?? 0) && changed <= now;
+    if (!was || returned) {
+      const at = returned || question ? now : fresh ? changed : first ?? 0;
+      changes[address] = { s, at, turn };
+    } else if (was.s === s && (s !== "working" || !fresh)) {
+      // Only a new entry into the queue can move a ready card. A later report
+      // for the same status may update metadata without changing its position.
+      const grace = s === "idle" && was.start != null;
+      if (grace && (excluded || now - was.at >= GRACE)) {
+        changes[address] = { s, at: was.at, turn };
+      } else if (s === "idle" && turn > (was.turn ?? turn)) {
+        changes[address] = { ...was, turn };
+      } else continue;
+    } else {
+      const at = fresh ? changed : now;
+      // Only a stopped row borrows the previous Working position, and only during grace.
+      if (was.s === "working" && s === "idle" && !excluded && now - at < GRACE) {
+        changes[address] = { s, at, turn, start: was.at };
+        waits.push(GRACE - (now - at));
+      } else changes[address] = { s, at, turn };
     }
-    let was = changes[address];
-    // The grace ran out: back with the person as of then, so it lands on top, and the run is over.
-    if (was?.s === "idle" && was.start != null && (excluded || now - was.at >= GRACE)) {
-      was = changes[address] = { s: "idle", at: excluded ? now : was.at + GRACE, turn: was.turn };
-      dirty = true;
-    }
-    if (was?.s === s && (s !== "idle" || turn <= (was.turn ?? turn))) continue;
-    const when = changed > (was?.at ?? 0) ? changed : now;
-    const grace = was?.s === "working" && s === "idle" && !excluded && now - when < GRACE;
-    if (grace) waits.push(GRACE - (now - when));
-    changes[address] = !was ? { s, at: first ?? 0, turn } // First sight says nothing about when it changed.
-      : s === "working" ? { s, at: was.start ?? when, turn }
-      // A pause for the person keeps the run's start.
-      : s === "blocked" ? { s, at: when, turn, start: was.s === "working" ? was.at : was.start }
-      : grace ? { s, at: when, turn, start: was.at } // Stopped: the grace begins.
-      : was.start != null && was.s === "idle" ? { ...was, turn } // The turn's end arriving within it.
-      : { s, at: when, turn };
     dirty = true;
   }
   if (!dirty) return { changes, waits, dirty };
@@ -103,9 +103,8 @@ export function inboxFields({ every, all, term, pending, changed, now, inView })
   const hidden = (a) => !settledAt(a) && napUntil(a) > now && state(a) !== "blocked";
   const woke = (a) => napUntil(a) > 0 && napUntil(a) <= now;
   const mark = (a) => changed[a.address];
-  // Seen changing, then; before that, the core's time of its last change. terminals() only has that as of
-  // the app's start (status_ms isn't updated live), so it serves only until we see a change ourselves.
-  const since = (a) => mark(a)?.at || term.get(a.address)?.status_ms || 0;
+  // Legacy records and older cores can lack the agent’s status time.
+  const since = (a) => mark(a)?.at ?? term.get(a.address)?.status_ms ?? 0;
   // Just stopped: it shows its state now but keeps its Working place until the grace is out.
   const lingering = (a) => mark(a)?.s === "idle" && mark(a).start != null;
   // T3's Working shelf.
@@ -129,7 +128,7 @@ export function inboxSections(every, { scope, pins, napOpen }) {
   const inWorking = (x) => x.working && !x.settledAt && !x.hidden;
   const pinned = pins.map((p) => list.find((x) => x.address === p)).filter((x) => x && !x.hidden && !inWorking(x));
   const rest = list.filter((x) => !pins.includes(x.address));
-  // Active as byCard; Working by when its run started.
+  // Working follows the latest entry into Working, including a restart during grace.
   const out = rest.filter((x) => !x.settledAt && !x.hidden && !x.working).sort(byCard);
   const work = list.filter(inWorking).sort((x, y) => y.begun - x.begun || byAddress(x, y));
   // Soonest back first; pinned ones too: they wake back to their pin.

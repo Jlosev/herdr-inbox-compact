@@ -218,13 +218,30 @@ export function inboxRowView(view, t, model, actions, drag) {
     return ghost ? item : children.wrap(a, item);
   };
 
+  const slimBase = (a, ghost, on, bright) => {
+    const mark = avatar(a.space, a.space_name, 16);
+    const base = h_flex().id(`${ghost ? "ghost-" : ""}slim-${a.address}`).h(SLIM).px(8).gap(10).flex_none().items_center().rounded(6);
+    return (ghost ? base : row(base, a, details).role("button").accessibility_label(accessibleTitle(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a)).on_click(open(a)))
+      .when(on, (el) => el.bg(t.selected))
+      .when(!on && !ghost && !dragging && !view.sweep?.moved, (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
+      .child(h_flex().id(`slim-mark-${a.address}`).size(16).flex_none().items_center().justify_center().opacity(bright ? 1 : 0.4).transition("opacity", MOTION).child(ghost ? mark : tipMark(view, t, `slim-space-${a.address}`, a.space_name, mark, { delay })))
+      .child(titleRow(a, bright ? t.foreground : t.muted));
+  };
+
+  // A folded Working shelf shows only the selected row, without shelf undo or a child list.
+  const workingSlim = (a) => {
+    const active = running(a), start = active && started(a);
+    const item = slimBase(a, false, true, true)
+      .child(statusMark("mods/inbox-compact", t, active ? "working" : state(a)))
+      .when(start > 0 && start < Infinity, el => el.child(div().flex_none().text_size(12).text_color(t.dim).child(took(start, now))));
+    return stop(view, t, `slim-${a.address}`, item);
+  };
+
   // A settled or snoozed row: one dim line; viewing it leaves it so. Hovered it brightens and its time becomes a
   // bare undo arrow, or for a snoozed one, which shows when it comes back, Wake's crossed-out alarm clock, as in T3.
   const slim = (a, ghost) => {
     const on = viewing(a), over = !dragging && !view.sweep?.moved && (view.hovered === a.address || within(view, [`slim-${a.address}`, `wake-${a.address}`, `unsettle-${a.address}`])), bright = on || over || ghost || swept(a);
     const napping = hidden(a), undoId = `${napping ? "wake" : "unsettle"}-${a.address}`, undoLabel = napping ? "Wake agent" : "Un-settle";
-    // As T3's settled rows: its project's mark, not its program's.
-    const mark = avatar(a.space, a.space_name, 16);
     const undo = h_flex().id(undoId).h(24).px(6).flex_none().items_center().justify_center().rounded(6)
       .opacity(over ? 1 : 0).transition("opacity", MOTION)
       // Faded out it's no button: a click there is the row's.
@@ -242,12 +259,7 @@ export function inboxRowView(view, t, model, actions, drag) {
     const time = napping
       ? h_flex().gap(4).items_center().text_color(t.accent).child(svg("mods/inbox-compact/icons/alarm-clock.svg").size(12).flex_none().text_color(t.accent)).child(left(napUntil(a), now))
       : !ghost && ago(settledAt(a)[0], now);
-    const base = h_flex().id(`${ghost ? "ghost-" : ""}slim-${a.address}`).h(SLIM).px(8).gap(10).flex_none().items_center().rounded(6);
-    const item = (ghost ? base : row(base, a, details).role("button").accessibility_label(accessibleTitle(a)).on_hover(hover(a)).when(Boolean(menuMod), context(a)).on_click(open(a)))
-      .when(on, (el) => el.bg(t.selected))
-      .when(!on && !ghost && !dragging && !view.sweep?.moved, (el) => el.hover((s) => s.bg(t.hover)).active((s) => s.bg(t.selected)))
-      .child(h_flex().id(`slim-mark-${a.address}`).size(16).flex_none().items_center().justify_center().opacity(bright ? 1 : 0.4).transition("opacity", MOTION).child(ghost ? mark : tipMark(view, t, `slim-space-${a.address}`, a.space_name, mark, { delay })))
-      .child(titleRow(a, bright ? t.foreground : t.muted))
+    const item = slimBase(a, ghost, on, bright)
       .when(!ghost && children.tree(a).length > 0, (el) => el.child(children.toggle(a)))
       .child(ghost ? (verb ? badge(verb) : div()) : swept(a) ? badge(view.sweep.action === "unsnooze" ? "wake" : "unsettle")
         // T3's corner: the time fades out on hover as the undo arrow fades in over it.
@@ -259,5 +271,5 @@ export function inboxRowView(view, t, model, actions, drag) {
   };
 
 
-  return { card, slim, childrenHeight: children.height, flushCheckouts: checkouts.flush };
+  return { card, slim, workingSlim, childrenHeight: children.height, flushCheckouts: checkouts.flush };
 }

@@ -278,14 +278,14 @@ export function inboxList(view, t, model, drag, draw, cx) {
       .overflow_y_scroll().children(folded.map(group => foldButton(group, false))));
   }
 
-  const more = settled.length > view.settledLimit;
+  const more = view.settledOpen && settled.length > view.settledLimit;
   // Share the lower half when both shelves are open, lending unused space to the other shelf.
   const budget = Math.floor((available - foldedHeight) * 0.5);
   const workContent = busyRows.reduce((height, a) => height + (view.rowH[`work:${a.address}`] ?? view.cardH ?? 68),
     Math.max(0, busyRows.length - 1) * CARD_GAP);
-  const workWanted = view.workOpen ? Math.max(30, workContent) : 0;
+  const workWanted = view.workOpen ? Math.max(30, workContent) : busyRows.length * SLIM;
   const settledContent = settledRows.reduce((height, a) => height + SLIM + STACK + childrenHeight(a), more ? SLIM : 0);
-  const settledWanted = view.settledOpen ? Math.max(30, settledContent) : 0;
+  const settledWanted = view.settledOpen ? Math.max(30, settledContent) : settledContent;
   const workingHeight = Math.min(workWanted, Math.max(Math.floor(budget / 2), budget - settledWanted));
   const settledHeight = Math.min(settledWanted, budget - workingHeight);
   const dockIndices = new Map();
@@ -301,10 +301,14 @@ export function inboxList(view, t, model, drag, draw, cx) {
       view.workOpen = !view.workOpen;
       localStorage.setItem("working.dock.open", String(view.workOpen));
     }));
-  if (view.workOpen) {
+  if (view.workOpen || busyRows.length) {
     const viewport = dockViewport("inbox-working-list", workingHeight, view.workScroll).gap(CARD_GAP);
     busyRows.forEach((agent, i) => {
       dockIndices.set(agent.address, { scroll: view.workScroll, index: i });
+      if (!view.workOpen) {
+        viewport.child(draw.workingSlim(agent));
+        return;
+      }
       const key = `work:${agent.address}`;
       viewport.child(v_flex().id(key).flex_none().child(card(agent)).on_size_change((size, cx) => {
         const height = size.height / zoom;
@@ -323,7 +327,7 @@ export function inboxList(view, t, model, drag, draw, cx) {
       view.settledLimit = FIRST;
       localStorage.setItem("settled.dock.open", String(view.settledOpen));
     }).when(dragging, el => el.text_color(hot("settled") ? t.accent : t.muted)));
-  if (view.settledOpen) {
+  if (view.settledOpen || settledRows.length) {
     const viewport = dockViewport("inbox-settled-list", settledHeight, view.settledScroll);
     const liftedSettled = dragging && settledRows.some(a => a.address === d.from);
     drag.lane("settled", settledRows, slim, STACK, (_key, _kind, el) => el, liftedSettled).forEach((el, i) => {

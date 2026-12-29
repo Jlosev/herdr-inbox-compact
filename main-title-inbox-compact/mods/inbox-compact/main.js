@@ -1,4 +1,5 @@
 // This mod modifies T3 Inbox by JinJieBeWater. See ../../CREDITS.md.
+import { afterClose, queueOrder, readyNeighbors, previousAfterSend } from "./queue.js";
 import { sessionTree } from "./lifetime.js";
 // The Inbox, as T3's: the agents still asking for attention as cards, latest news first, with Working, Snoozed and Settled below.
 // Settled and snoozed live on the agent's own terminal (`settled=<ms>:<turn>`, `snoozed=<wake ms>`): every mod sees them and they end with it.
@@ -20,7 +21,7 @@ import { inboxActions } from "./actions.js";
 import { inboxDrag } from "./drag.js";
 import { inboxRowView } from "./row-view.js";
 import { inboxList, searchList } from "./list-view.js";
-import { sidebarParts, isRail } from "./sidebar.js";
+import { sidebarParts, isRail, inboxSelected } from "./sidebar.js";
 import { inboxRail } from "./rail-view.js";
 import { KEY, readLocal } from "./store.js";
 import { rememberNotice, forgetNotice, undoNotice } from "./notice.js";
@@ -33,7 +34,7 @@ import { pendingQuestion, pollQuestion } from "./questions.js";
 const RETRY = 60000;
 
 function revealVisible({ rail, stack } = sidebarParts(layout()), active = window()?.active) {
-  return active && !rail?.hidden && !stack?.hidden && stack?.active !== "lists";
+  return active && !rail?.hidden && !stack?.hidden && inboxSelected(stack);
 }
 
 function inboxVisible({ rail, stack } = sidebarParts(layout()), active = window()?.active) {
@@ -133,7 +134,7 @@ export default class Inbox extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         const command = await nextCommand();
-        if (command === "next" || command === "prev") this.navigate(command === "next" ? "down" : "up");
+        if (command === "next" || command === "prev") this.navigate(command === "next" ? "down" : "up", cx);
         else if (command === "settle") this.settleKey(cx);
         else if (command.startsWith("custom-snooze:")) this.customSnooze(command.slice("custom-snooze:".length), cx);
         else if (command === "undo") await this.undo(cx);
@@ -272,11 +273,17 @@ export default class Inbox extends View {
     inboxActions(this, base).go(result.a);
   }
 
-  navigate(key) {
-    const addresses = (this.visibleAddresses ?? []).filter(address => !address.startsWith("pane:"));
+  navigate(key, cx) {
+    // A turn may have started since the last paint.
+    const model = this.compute(cx, false), current = model.inView;
+    const addresses = this.inline.query || isRail(sidebarParts(layout()))
+      ? (this.visibleAddresses ?? []).filter(address => !address.startsWith("pane:"))
+      : queueOrder(model);
     if (!addresses.length) return;
-    const current = inboxInView(agents(), terminals(), focused());
-    const target = addresses[step({ key }, addresses.indexOf(current), addresses.length)];
+    const justSent = this.reviewSource === current && !this.inline.query;
+    this.reviewSource = null;
+    const target = (key === "up" && justSent && previousAfterSend(model, current))
+      || addresses[step({ key }, addresses.indexOf(current), addresses.length)];
     if (target && target !== current) focusAgent(target);
   }
 
@@ -352,7 +359,7 @@ export default class Inbox extends View {
     // As T3's route reveal: an agent brought into view from elsewhere (a key, the picker, its pane) that the space
     // filter hides widens the filter to every space, kept. Not on the first draw, and a filter you pick isn't undone.
     // Only while the Inbox is the mode (or docked alone): moving about in Lists isn't bringing a card into view.
-    const sidebar = parts, { stack } = sidebar, inboxMode = stack?.active !== "lists", active = window()?.active;
+    const sidebar = parts, { stack } = sidebar, inboxMode = inboxSelected(stack), active = window()?.active;
     const routeChanged = this.inView !== undefined && inView !== this.inView;
     const searching = Boolean(this.inline.query), visible = revealVisible(sidebar, active);
     // As in T3, a route reached while search replaces the list waits until the normal rows return.
@@ -400,31 +407,28 @@ export default class Inbox extends View {
       const turned = !withHome && active && viewing(a) && running(a) && ["idle", "done"].includes(this.changed[a.address]?.s);
       if (woke || (!withHome && (failed(a) || turned))) this.setLabelDue("snoozed", a.address, "", cx);
     }
-    const tabs = new Map(sp.flatMap((s) => s.tabs.map((c) => [c.id, c])));
     this.track(every.map((a) => ({
       address: a.address, s: state(a) === "blocked" ? "blocked" : running(a) ? "working" : "idle",
       turn: term.get(a.address)?.turn ?? 0, excluded: pins.includes(a.address) || Boolean(settledAt(a)) || hidden(a), returned: returned.has(a.address),
-      // A mod pane first seen is one just opened.
-      first: /** @type {any} */ (a).mod ? now : 0,
-      // Its own word's change: with a sub-agent speaking for it, the tab's time needn't be about that.
-      // shortcut: a tab's time is its latest agent's, so two agents changing in one hidden tab both read the later; fine until agents() gives each its own.
-      changed: state(a) === a.status ? tabs.get(a.tab)?.changed_at : null,
+      question: Boolean(this.questions?.[a.address]),
+      // AgentInfo.since survives reading a result and is specific to this pane.
+      first: a.mod ? now : (state(a) === a.status ? a.since : null) || term.get(a.address)?.status_ms || 0,
+      changed: state(a) === a.status ? a.since : null,
     })), snapshot, now, cx);
     const questions = Object.fromEntries(every.filter(a => this.questions?.[a.address]).map(a => [a.address, this.questions[a.address]]));
     const groups = deviceSections(every.map((a) => ({ a, address: a.address, settledAt: settledAt(a), hidden: hidden(a),
       working: working(a), viewing: viewing(a), since: since(a), begun: begun(a), napUntil: napUntil(a), blocked: state(a) === "blocked", question: Boolean(questions[a.address]) })),
-      sp, { scope, pins, folded: this.foldedDevices, shelves: this.deviceShelves });
+      sp, { scope, pins, term, state, folded: this.foldedDevices, shelves: this.deviceShelves });
     const visibleGroups = groups.filter(g => g.list.length && !g.collapsed);
     const groupByAddress = new Map(groups.flatMap(g => g.list.map(a => [a.address, g])));
     const orderedGroups = [...visibleGroups, ...groups.filter(g => g.collapsed)];
     const work = workingAgents(groups, begun, all, running);
-    const busyRows = this.workOpen ? work : [];
+    const busyRows = this.workOpen ? work : work.filter(viewing);
     const settled = settledAgents(groups, settledAt);
     const settledRows = this.settledOpen ? settled.slice(0, this.settledLimit) : [];
-    if (this.settledOpen) {
-      const current = settled.find(viewing);
-      if (current && !settledRows.includes(current)) settledRows.push(current);
-    }
+    // Like Snoozed, keep the current agent visible even when the shelf is folded.
+    const currentSettled = settled.find(viewing);
+    if (currentSettled && !settledRows.includes(currentSettled)) settledRows.push(currentSettled);
     const ordered = [...orderedGroups.flatMap(g => [...g.pinned, ...g.out, ...g.nap]), ...work, ...settled];
     const pinned = visibleGroups.flatMap(g => g.pinned);
     const out = visibleGroups.flatMap(g => g.out);
@@ -460,6 +464,19 @@ export default class Inbox extends View {
     if (props()?.customSnooze) return customView(this);
     const t = theme(), zoom = Number(settings()?.zoom) || 1;
     const model = this.compute(cx, false), { cards, visibleGroups, settledRows, inView, inboxMode, ordered } = model;
+    const tabs = new Set(model.sp.flatMap(s => s.tabs.map(t => t.id)));
+    const target = inboxMode && !checking()
+      ? afterClose(this.foregroundAgentTab, tabs, model, this.neighbors) : null;
+    const tab = model.f?.tab;
+    const current = model.every.find(a => !a.mod && a.tab === tab && a.address === inView);
+    if (this.reviewSource !== inView) this.reviewSource = null;
+    if (current && (model.out.includes(current) || model.pinned.includes(current))) this.reviewSource = inView;
+    this.foregroundAgentTab = current?.tab;
+    this.neighbors = current ? readyNeighbors(model, inView) : null;
+    if (target && target !== inView) focusAgent(target);
+    if (inView && model.work[0]?.address === inView && this.firstWorker !== inView && !this.inline.query)
+      this.requestReveal(inView, cx);
+    this.firstWorker = model.work[0]?.address;
     const rest = [...visibleGroups.flatMap(g => g.napRows), ...settledRows];
     const tree = v_flex().id("t3-inbox-root").relative().size_full().min_h(0).bg(t.chrome).text_size(14)
       .on_size_change((size, cx) => {

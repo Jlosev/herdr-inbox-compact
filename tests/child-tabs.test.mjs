@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { groupTabs, nextShownTab, childTabTitle } from "../main-title-inbox-compact/mods/tabs-title/child-tabs.js";
+import { groupTabs, headerTabs, nextShownTab, childTabTitle } from "../main-title-inbox-compact/mods/tabs-title/child-tabs.js";
+import { lifetimeTree } from "../main-title-inbox-compact/mods/tabs-title/lifetime.js";
 
 const agent = (address, parent, name) => ({address, parent, name, state:"live", status:"working"});
 const shell = (address, parent) => ({address, parent, state:"live", status:null});
@@ -42,7 +43,37 @@ test("wheel navigation follows visual order, skips settled tabs and wraps", () =
 });
 
 test("a manual child tab rename overrides the short terminal name", () => {
-  assert.equal(childTabTitle({id:"c",name:"Проверка",named:true},"Проверка","Codex","review",{}),"Проверка");
+  assert.equal(childTabTitle({id:"c",name:"Manual review",named:true},"Manual review","Codex","review",{}),"Manual review");
   assert.equal(childTabTitle({id:"c",name:"Live chat title",named:true},"Live chat title","Codex","review",{c:"Live chat title"}),"review");
   assert.equal(childTabTitle({id:"c",name:"1",named:false},"Chat title","Codex",null,{}),"Chat title");
+});
+
+test("only confirmed dependent agents collapse, active descendant anchors wheel at root", () => {
+  const ids = ["a","b","c","d","e","f"];
+  const native = tabs(...ids);
+  native[3].active = true;
+  const tree = lifetimeTree([agent("a"),agent("b"),
+    {...agent("c","a"),die_with_parent:true}, {...agent("d","c"),die_with_parent:true},
+    {...agent("e","a"),die_with_parent:false}, agent("f","a")], new Map(), () => {});
+  const shown = headerTabs(native, panes(...ids), tree);
+  assert.deepEqual(shown.map(t=>t.id), ["a","b","e","f"]);
+  assert.equal(shown[0].activeChild, "d");
+  assert.equal(nextShownTab(shown,1), "b");
+  assert.equal(native[0].active, undefined);
+  assert.equal(native[3].active, true);
+});
+
+test("split panes stay visible and anchor their own descendants", () => {
+  const native = tabs("a","b","c","d");
+  native[3].active = true;
+  const shown = headerTabs(native,[...panes("a","b","c","d"),{tab:"c",terminal:"x"}],
+    [agent("a"),agent("b"),agent("c","a"),agent("x","b"),agent("d","c")]);
+  assert.deepEqual(shown.map(t=>t.id), ["a","b","c"]);
+  assert.equal(shown[2].activeChild, "d");
+});
+
+test("unknown relay and absent parent leave tabs reachable", () => {
+  const shown = headerTabs(tabs("a","b","c"),panes("a","b","c"),
+    [agent("a"),{...shell("relay","a"),lifetimeUnknown:true},agent("b","relay"),agent("c","missing")]);
+  assert.deepEqual(shown.map(t=>t.id), ["a","b","c"]);
 });

@@ -7,10 +7,15 @@ export function groupTabs(tabs, panes, terminals) {
   const at = new Map(terminals.map(terminal => [terminal.address, terminal]));
   const tabOf = new Map(panes.filter(p => ids.has(p.tab) && p.terminal).map(p => [p.terminal, p.tab]));
   const relation = new Map();
+  const single = new Set(), split = new Set();
+  for (const pane of panes) {
+    if (single.has(pane.tab)) split.add(pane.tab);
+    single.add(pane.tab);
+  }
 
   for (const [address, tab] of tabOf) {
     const child = at.get(address);
-    if (!isAgent(child) || relation.has(tab)) continue;
+    if (!isAgent(child) || split.has(tab) || child.lifetimeUnknown) continue;
     const seen = new Set([address]);
     for (let parent = child.parent; parent && !seen.has(parent); parent = at.get(parent)?.parent) {
       seen.add(parent);
@@ -20,6 +25,7 @@ export function groupTabs(tabs, panes, terminals) {
         relation.set(tab, {parent: parentTab, name: child.name || null});
         break;
       }
+      if (at.get(parent)?.lifetimeUnknown) break;
     }
   }
 
@@ -48,6 +54,16 @@ export function groupTabs(tabs, panes, terminals) {
   };
   for (const tab of tabs) if (!relation.has(tab.id)) visit(tab, tab.id);
   return rows;
+}
+
+// Only project the selection. Native tab IDs still open the actual sessions in Inbox.
+export function headerTabs(tabs, panes, terminals) {
+  const rows = groupTabs(tabs, panes, terminals);
+  const current = rows.find(row => row.tab.active && row.parent);
+  return rows.filter(row => !row.parent).map(({tab}) =>
+    current && current.root === tab.id
+      ? {...tab, active: true, activeChild: current.tab.id}
+      : tab);
 }
 
 export function nextShownTab(tabs, direction) {

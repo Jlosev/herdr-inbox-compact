@@ -12,7 +12,7 @@ const terminal = (address, parent, status) => ({ address, parent, state: "live",
 const ids = xs => xs.map(a => a.address);
 function sections(rows, all, options = {}) {
   const groups = deviceSections(rows, [{ id: "project" }, { id: "other" }], {
-    scope: options.scope ?? [], pins: [], folded: options.folded ?? new Set(), shelves: {},
+    term: new Map(all.map(k => [k.address, k])), scope: options.scope ?? [], pins: [], folded: options.folded ?? new Set(), shelves: {},
   });
   const work = workingAgents(groups, () => 1, all, a => a.status === "working");
   return { work: ids(work), out: ids(groups.flatMap(g => g.out)), searchable: ids(groups.flatMap(g => g.work)) };
@@ -70,4 +70,19 @@ test("visible blocked parent covers its working child; collapsed device does not
   const rows = [row("parent", "blocked"), child];
   assert.deepEqual(sections(rows, tree).work, []);
   assert.deepEqual(sections(rows, tree, { folded: new Set([null]) }).work, ["child"]);
+});
+
+test("only confirmed attached completions leave the active list, including during grace", () => {
+  const cases = [
+    { address: "child" }, { address: "read" }, { address: "unknown", lifetimeUnknown: true },
+    { address: "independent", parent: null }, { address: "asking" }, { address: "blocked" },
+  ];
+  const all = [tree[0], ...cases.map(k => ({ ...terminal(k.address, "parent", "done"), ...k }))];
+  const rows = [parent, row("child", "done", { lingering: true }), row("read", "idle"),
+    row("unknown", "done"), row("independent", "done"), { ...row("asking", "done"), question: true },
+    row("blocked", "blocked")];
+  const result = sections(rows, all);
+  assert.deepEqual(result.work, ["parent"]);
+  assert.deepEqual(result.out, ["asking", "blocked", "independent", "unknown"]);
+  assert.deepEqual(sections([parent, row("child", "done")], all).out, []);
 });

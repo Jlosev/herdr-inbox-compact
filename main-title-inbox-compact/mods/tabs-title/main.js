@@ -4,7 +4,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, hc, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
-import { groupTabs, nextShownTab, childTabTitle } from "./child-tabs.js";
+import { headerTabs, nextShownTab } from "./child-tabs.js";
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
@@ -234,7 +234,7 @@ export default class Tabs extends View {
     const close = () => closeOverlay(props().overlay);
     const allPanes = panes();
     const nativeTabs = spaces().find(s => s.active)?.tabs ?? [];
-    const tabs = groupTabs(nativeTabs, allPanes, sessionTree(this, terminals(), cx, hc)).map(row => row.tab).filter(tab => this.menu.ids.includes(tab.id));
+    const tabs = headerTabs(nativeTabs, allPanes, sessionTree(this, terminals(), cx, hc)).filter(tab => this.menu.ids.includes(tab.id));
     const pick = tab => { close(); run("tab.select", { id: tab.id }); };
     return v_flex().id("hidden-tabs").track_focus(this.menu.focus).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .when(tabs.length > 9, el => el.h(300).overflow_y_scrollbar().mode("hover").track_scroll(this.menu.scroll))
@@ -268,9 +268,7 @@ export default class Tabs extends View {
     const space = spaces().find(p => p.active);
     const nativeTabs = space?.tabs ?? [];
     const allPanes = panes(), all = sessionTree(this, terminals(), cx, hc);
-    const groups = groupTabs(nativeTabs, allPanes, all);
-    const shown = groups.map(row => row.tab);
-    const groupByTab = new Map(groups.map(row => [row.tab.id, row]));
+    const shown = headerTabs(nativeTabs, allPanes, all);
     const active = shown.findIndex(tab => tab.active);
     const selected = shown[active]?.id;
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
@@ -313,7 +311,7 @@ export default class Tabs extends View {
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     // A full-screen program that paints its own background (black, say) fills the sheet under the
     // active tab: the tab takes that color too, so it still reads as part of the sheet.
-    const onSheet = allPanes.filter(p => p.tab === selected);
+    const onSheet = allPanes.filter(p => p.tab === (shown[active]?.activeChild ?? selected));
     const sheetColor = (onSheet.find(p => p.zoomed) ?? (onSheet.length === 1 ? onSheet[0] : null))?.program_background ?? null;
     const sheetInk = sheetColor && inkOn(sheetColor);
     const closeInk = sheetColor && mix(sheetColor, sheetInk, 0.78);
@@ -322,7 +320,7 @@ export default class Tabs extends View {
     // or a working sub-agent (its turn, its herdr.bg, its own sub-agents) keeps its tab busy: a dimmer spinner.
     const labelsOf = new Map(all.map((x) => [x.address, x.labels ?? {}]));
     const kidsBusy = (addr) => all.some((k) => k.parent === addr && k.state === "live" && (k.status === "working" || Number(k.labels?.["herdr.bg"]) > 0 || kidsBusy(k.address)));
-    const listed = agents(), chatNames = shared("tabs.chat-names") ?? {};
+    const listed = agents();
     const quiet = (a) => a.status === "done" || a.status === "idle";
     const mark = (c) => {
       if (c.status === "blocked" || c.status === "working") return c.status;
@@ -333,11 +331,9 @@ export default class Tabs extends View {
       const m = mark(c);
       const lead = allPanes.find(p => p.tab === c.id && p.program?.agent) ?? allPanes.find(p => p.tab === c.id);
       const program = lead?.program;
-      const fullName = label(c, lead);
-      const group = groupByTab.get(c.id);
-      const child = Boolean(group?.parent);
-      const name = child ? childTabTitle(c, fullName, program?.name, group.childName, chatNames) : fullName;
-      const tooltip = child ? `↳ ${fullName}` : fullName;
+      const name = label(c, lead);
+      const child = Boolean(c.activeChild);
+      const tooltip = child ? `Child agent open · Return to ${name}` : name;
       const programSheet = c.active && sheetColor;
       const ink = c.active ? sheetInk ?? t.foreground : t.muted;
       const squeeze = c.active && narrowTab;
@@ -347,23 +343,26 @@ export default class Tabs extends View {
         .when(child || c.active, el => el.tooltip(tooltip))
         .when(!programSheet, el => el.hover(s => s.bg(t.hover)))
         .text_color(ink)
-        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (e.click_count === 2) run("tab.rename", { id: c.id }); })
+        .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressed = c.id; if (!child && e.click_count === 2) run("tab.rename", { id: c.id }); })
         .on_mouse_up("left", () => {
           const from = this.pressed; this.pressed = null;
-          if (from && from !== c.id && groupByTab.has(from)) {
-            const source = groupByTab.get(from).root, target = group.root;
-            if (source !== target) run("tab.move", { id: source, index: nativeTabs.findIndex(tab => tab.id === target) + 1 });
+          if (from && from !== c.id && ids.has(from)) {
+            run("tab.move", { id: from, index: nativeTabs.findIndex(tab => tab.id === c.id) + 1 });
           } else run("tab.select", { id: c.id });
         })
-        .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } }); })
+        .on_mouse_down("right", (_e, cx) => {
+          cx.stop_propagation();
+          if (child) return; // Return to the parent before exposing its close actions.
+          openOverlay({ mod: "menu", kind: "popup", width: 200, props: { tab: "tab", target: { id: c.id, space: space.id } } });
+        })
         .when(child, el => el.child(div().flex_none().text_size(11).text_color(c.active ? ink : t.dim).child("↳")))
         .when(Boolean(program?.icon), el => el.child(div().flex_none().opacity(c.active ? 1 : 0.6)
           .child(program.tint ? svg(program.icon).size(14).text_color(ink) : image(program.icon).size(14))))
-        .child(div().min_w(0).max_w(child ? 100 : 240).truncate().child(name))
+        .child(div().min_w(0).max_w(240).truncate().child(name))
         .when(!squeeze && Boolean(c.zoomed), el => el.child(svg("mods/pane/unzoom.svg").size(12).flex_none().text_color(t.accent)))
         .when(!squeeze && (m === "working" || m === "busy"), el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(m === "working" ? t.working : t.muted).spin(m === "working" ? 900 : 1600)))
         .when(!squeeze && (m === "blocked" || m === "done"), el => el.child(div().size(6).rounded(3).bg(t[m])))
-        .when(c.active && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
+        .when(c.active && !child && !squeeze, el => el.child(div().id(`close-${c.id}`).flex_none().text_color(closeInk ?? t.dim).hover(s => s.text_color(ink))
           .accessibility_label("Close tab").tooltip("Close tab")
           .on_mouse_down("left", stop).on_click((_e, cx) => { cx.stop_propagation(); openOverlay({ mod: "close-guard", kind: "dialog", width: 420, height: 190, props: { tabId: c.id } }); }).child(svg("mods/pane/close.svg").size(12))));
       return h_flex().id(`tab-slot-${c.id}`).relative().h(TAB_HEIGHT).items_start().flex_none()
